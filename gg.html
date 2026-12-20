@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mezo Game - Snake</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: #111827;
+      color: #f9fafb;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+    }
+    h1 {
+      margin: 0 0 12px;
+      font-size: 28px;
+    }
+    #hud {
+      width: 100%;
+      max-width: 1500px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      font-size: 22px;
+      font-weight: bold;
+    }
+    #game-board {
+      width: 100%;
+      max-width: 1500px;
+      height: 600px;
+      position: relative;
+      border: 2px solid #374151;
+      border-radius: 10px;
+      background: #030712;
+      overflow: hidden;
+      cursor: crosshair;
+      touch-action: none;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    #overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(3, 7, 18, 0.82);
+      display: none;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      gap: 16px;
+    }
+    #overlay.show {
+      display: flex;
+    }
+    #overlay h2 {
+      margin: 0;
+      font-size: 42px;
+      color: #ef4444;
+    }
+    #restart-btn {
+      padding: 12px 28px;
+      font-size: 20px;
+      font-weight: bold;
+      border: none;
+      border-radius: 8px;
+      background: #22c55e;
+      color: #052e16;
+      cursor: pointer;
+      transition: background 0.15s ease, transform 0.1s ease;
+    }
+    #restart-btn:hover {
+      background: #4ade80;
+    }
+    #restart-btn:active {
+      transform: scale(0.96);
+    }
+    .hint {
+      margin-top: 10px;
+      color: #9ca3af;
+      font-size: 14px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <h1>snake game</h1>
+  <div id="hud">
+    <div id="score" dir="ltr">Score: 0</div>
+    <div id="length" dir="ltr">Length: 6</div>
+  </div>
+
+  <div id="game-board">
+    <canvas id="canvas"></canvas>
+    <div id="overlay">
+      <h2>Game Over</h2>
+      <div id="final-score" dir="ltr" style="font-size: 24px;"></div>
+      <button id="restart-btn">إعادة اللعب (Restart)</button>
+    </div>
+  </div>
+  <div class="hint">حرّك الماوس داخل اللوحة لتوجيه الثعبان نحو النقطة الحمراء.</div>
+
+  <script>
+    const board = document.getElementById('game-board');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const scoreLabel = document.getElementById('score');
+    const lengthLabel = document.getElementById('length');
+    const overlay = document.getElementById('overlay');
+    const finalScoreLabel = document.getElementById('final-score');
+    const restartBtn = document.getElementById('restart-btn');
+
+    const SEGMENT_RADIUS = 14;
+    const SEGMENT_SPACING = 16; // المسافة الثابتة بين كل حلقة واللي بعدها
+    const INITIAL_LENGTH = 6;
+    const SPEED = 4.4;
+    const TURN_RATE = 0.14; // نعومة الالتفاف نحو الماوس
+
+    let width = 0;
+    let height = 0;
+    let score = 0;
+    let isGameOver = false;
+
+    let mouse = { x: 0, y: 0, active: false };
+    let snake = [];
+    let angle = 0;
+    let target = { x: 0, y: 0, radius: 18 };
+    let popups = [];
+
+    function resizeCanvas() {
+      const rect = board.getBoundingClientRect();
+      width = canvas.width = Math.floor(rect.width);
+      height = canvas.height = Math.floor(rect.height);
+    }
+
+    function spawnTarget() {
+      const margin = 40;
+      target.x = margin + Math.random() * Math.max(10, width - margin * 2);
+      target.y = margin + Math.random() * Math.max(10, height - margin * 2);
+    }
+
+    function resetGame() {
+      resizeCanvas();
+      score = 0;
+      isGameOver = false;
+      angle = 0;
+      popups = [];
+
+      const startX = width * 0.35;
+      const startY = height * 0.5;
+      mouse.x = width * 0.65;
+      mouse.y = height * 0.5;
+
+      snake = [];
+      for (let i = 0; i < INITIAL_LENGTH; i++) {
+        snake.push({ x: startX - i * SEGMENT_SPACING, y: startY });
+      }
+
+      spawnTarget();
+      updateHUD();
+      overlay.classList.remove('show');
+    }
+
+    function updateHUD() {
+      scoreLabel.textContent = 'Score: ' + score;
+      lengthLabel.textContent = 'Length: ' + snake.length;
+    }
+
+    function normalizeAngle(a) {
+      while (a > Math.PI) a -= Math.PI * 2;
+      while (a < -Math.PI) a += Math.PI * 2;
+      return a;
+    }
+
+    function gameOver() {
+      isGameOver = true;
+      finalScoreLabel.textContent = 'Final Score: ' + score;
+      overlay.classList.add('show');
+    }
+
+    function updatePointerPosition(clientX, clientY) {
+      const rect = canvas.getBoundingClientRect();
+      mouse.x = clientX - rect.left;
+      mouse.y = clientY - rect.top;
+      mouse.active = true;
+    }
+
+    board.addEventListener('mousemove', (e) => {
+      updatePointerPosition(e.clientX, e.clientY);
+    });
+
+    board.addEventListener('touchstart', (e) => {
+      if (e.touches.length > 0) {
+        updatePointerPosition(e.touches[0].clientX, e.touches[0].clientY);
+      }
+    }, { passive: true });
+
+    board.addEventListener('touchmove', (e) => {
+      if (e.touches.length > 0) {
+        updatePointerPosition(e.touches[0].clientX, e.touches[0].clientY);
+      }
+    }, { passive: true });
+
+    restartBtn.addEventListener('click', resetGame);
+    window.addEventListener('resize', resizeCanvas);
+
+    function update() {
+      if (isGameOver) return;
+
+      const head = snake[0];
+
+      // توجيه الرأس نحو الماوس بسلاسة
+      const dx = mouse.x - head.x;
+      const dy = mouse.y - head.y;
+      if (Math.hypot(dx, dy) > 4) {
+        const desiredAngle = Math.atan2(dy, dx);
+        const diff = normalizeAngle(desiredAngle - angle);
+        angle += Math.max(-TURN_RATE, Math.min(TURN_RATE, diff));
+      }
+
+      // تحريك الرأس
+      const newHead = {
+        x: head.x + Math.cos(angle) * SPEED,
+        y: head.y + Math.sin(angle) * SPEED
+      };
+
+      // فحص الاصطدام بالحواف
+      if (
+        newHead.x - SEGMENT_RADIUS < 0 ||
+        newHead.x + SEGMENT_RADIUS > width ||
+        newHead.y - SEGMENT_RADIUS < 0 ||
+        newHead.y + SEGMENT_RADIUS > height
+      ) {
+        gameOver();
+        return;
+      }
+
+      snake[0] = newHead;
+
+      // سحب باقي حلقات الجسم لتتبع الحلقة التي تسبقها بمسافة ثابتة
+      for (let i = 1; i < snake.length; i++) {
+        const prev = snake[i - 1];
+        const curr = snake[i];
+        const segDx = prev.x - curr.x;
+        const segDy = prev.y - curr.y;
+        const dist = Math.hypot(segDx, segDy) || 0.0001;
+
+        curr.x = prev.x - (segDx / dist) * SEGMENT_SPACING;
+        curr.y = prev.y - (segDy / dist) * SEGMENT_SPACING;
+      }
+
+      // فحص الاصطدام بالذيل (بعد أول 8 حلقات لتجنب التداخل الطبيعي عند الالتفاف)
+      for (let i = 8; i < snake.length; i++) {
+        const d = Math.hypot(newHead.x - snake[i].x, newHead.y - snake[i].y);
+        if (d < SEGMENT_RADIUS * 1.15) {
+          gameOver();
+          return;
+        }
+      }
+
+      // فحص أكل النقطة الحمراء
+      const targetDist = Math.hypot(newHead.x - target.x, newHead.y - target.y);
+      if (targetDist <= SEGMENT_RADIUS + target.radius) {
+        score++;
+        const tail = snake[snake.length - 1];
+        snake.push({ x: tail.x, y: tail.y }); // يكبر حتة
+        popups.push({ x: target.x, y: target.y, alpha: 1 });
+        updateHUD();
+        spawnTarget();
+      }
+
+      // تحديث نص +1
+      for (let i = popups.length - 1; i >= 0; i--) {
+        popups[i].y -= 1.2;
+        popups[i].alpha -= 0.025;
+        if (popups[i].alpha <= 0) popups.splice(i, 1);
+      }
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, width, height);
+
+      // شبكة خفيفة 40px
+      ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x < width; x += 40) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke();
+      }
+      for (let y = 0; y < height; y += 40) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
+      }
+
+      // النقطة الحمراء
+      ctx.beginPath();
+      ctx.arc(target.x, target.y, target.radius, 0, Math.PI * 2);
+      ctx.fillStyle = '#ef4444';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#fca5a5';
+      ctx.stroke();
+
+      // جسم الثعبان من الذيل للرأس
+      for (let i = snake.length - 1; i >= 0; i--) {
+        const seg = snake[i];
+        const isHead = i === 0;
+        const r = isHead ? SEGMENT_RADIUS + 2 : Math.max(8, SEGMENT_RADIUS - i * 0.15);
+
+        ctx.beginPath();
+        ctx.arc(seg.x, seg.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = isHead ? '#4ade80' : (i % 2 === 0 ? '#22c55e' : '#16a34a');
+        ctx.fill();
+
+        if (isHead) {
+          // عيون الثعبان
+          const eyeOffset = 6;
+          const perpX = -Math.sin(angle) * eyeOffset;
+          const perpY = Math.cos(angle) * eyeOffset;
+          const fwdX = Math.cos(angle) * 5;
+          const fwdY = Math.sin(angle) * 5;
+
+          [1, -1].forEach((side) => {
+            ctx.beginPath();
+            ctx.arc(seg.x + fwdX + perpX * side, seg.y + fwdY + perpY * side, 3.5, 0, Math.PI * 2);
+            ctx.fillStyle = '#052e16';
+            ctx.fill();
+          });
+        }
+      }
+
+      // تأثير +1
+      ctx.font = 'bold 22px system-ui';
+      ctx.textAlign = 'center';
+      for (const p of popups) {
+        ctx.fillStyle = `rgba(74, 222, 128, ${p.alpha})`;
+        ctx.fillText('+1', p.x, p.y);
+      }
+    }
+
+    function loop() {
+      update();
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    window.onload = function () {
+      resetGame();
+      loop();
+    };
+  </script>
+</body>
+</html>
